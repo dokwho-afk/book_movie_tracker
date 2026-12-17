@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller
+build/
+dist/
+*.spec.bak
+
+# Временные файлы
+*.tmp
+*.log
+
+# IDE
+.idea/
+.vscode/
+*.code-workspace
+
+# ОС
+Thumbs.db
+.DS_Store

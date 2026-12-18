@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QApplication, QMenu
 )
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QAction  # ← QAction в QtGui для Qt6
+from PySide6.QtGui import QAction
 from tracker import Tracker, MAX_COVER_BYTES, SUPPORTED_COVER_EXTS
 from widgets import (
     BookCard, show_book_details_dialog, RuTextEdit, COVER_W, CARD_MIN_WIDTH
@@ -18,12 +18,39 @@ from models import (
     MAX_TITLE_LEN, MAX_AUTHOR_LEN
 )
 from theme import question_yes_no, informational_ok, critical_ok, warning_ok
+from storage import get_base_dir, get_covers_dir
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-COVERS_DIR = os.path.join(BASE_DIR, "covers")
+# ВАЖНО: база — папка exe/скриптов, а не _internal
+BASE_DIR = get_base_dir()
+COVERS_DIR = get_covers_dir()
 SUPPORTED_EXTS = SUPPORTED_COVER_EXTS
 COLUMNS = 4
 PAGE_SIZE = COLUMNS * 6
+
+
+def _resolve_cover_path(cover_path):
+    """
+    Приводит cover_path к абсолютному пути рядом с exe.
+    Поддерживает:
+      - относительные пути вида covers/xxx.jpeg
+      - абсолютные пути
+      - обратные слэши Windows
+    """
+    if not cover_path:
+        return ""
+    p = str(cover_path).replace("\\", "/").strip()
+    if os.path.isabs(p) and os.path.exists(p):
+        return p
+    # Если путь уже содержит папку covers/... — берём относительно BASE_DIR
+    cand = os.path.join(BASE_DIR, p)
+    if os.path.exists(cand):
+        return cand
+    # На всякий случай — относительно COVERS_DIR по имени файла
+    name = os.path.basename(p)
+    cand2 = os.path.join(COVERS_DIR, name)
+    if os.path.exists(cand2):
+        return cand2
+    return cand
 
 
 def _mini_label(text):
@@ -73,9 +100,7 @@ class BookTrackerApp(QMainWindow):
         self.tabs.addTab(self.form_page, tr("tab_form"))
         self.tabs.addTab(self.stats_page, tr("tab_stats"))
 
-        # ===== Меню переключения языка =====
         self._build_menu()
-
         self._build_form_page()
         self._build_main_page()
 
@@ -84,10 +109,7 @@ class BookTrackerApp(QMainWindow):
         self.refresh_main_page()
 
     # ============================================================
-    # МЕНЮ ЯЗЫКА
-    # ============================================================
     def _build_menu(self):
-        """Создает меню переключения языка в верхней части окна."""
         lang_menu = self.menuBar().addMenu(tr("lang"))
 
         self.ru_action = QAction("Русский", self)
@@ -103,24 +125,18 @@ class BookTrackerApp(QMainWindow):
         lang_menu.addAction(self.en_action)
 
     def _set_language(self, lang_code):
-        """Обновляет язык приложения и перерисовывает интерфейс."""
         set_lang(lang_code)
-
-        # Обновляем чекбоксы в меню
         self.ru_action.setChecked(lang_code == "ru")
         self.en_action.setChecked(lang_code == "en")
 
-        # Заголовок окна и вкладки
         self.setWindowTitle(tr("app_title"))
         self.tabs.setTabText(0, tr("tab_main"))
         self.tabs.setTabText(1, tr("tab_edit") if self.editing_book else tr("tab_form"))
         self.tabs.setTabText(2, tr("tab_stats"))
 
-        # Кнопки формы
         self.btn_save.setText(tr("save_changes") if self.editing_book else tr("save_book"))
         self.btn_cancel.setText(tr("cancel"))
 
-        # Метки формы — ищем по позициям в сетке
         labels_keys = [
             "title_lbl", "author_lbl", "year_lbl",
             "genre_lbl", "rating_lbl", "status_lbl", "plot_lbl"
@@ -135,18 +151,13 @@ class BookTrackerApp(QMainWindow):
                 item.widget().setText(text)
                 item.widget().setTextFormat(Qt.RichText)
 
-        # Метка обложки
         cover_item = self.form_layout.itemAtPosition(7, 0)
         if cover_item and cover_item.widget():
             cover_item.widget().setText(tr("cover_lbl"))
 
-        # Кнопка выбора файла
-        # (она в QHBoxLayout, ищем по тексту)
-        # Проще — сохранить ссылку при создании
         if hasattr(self, "btn_cover"):
             self.btn_cover.setText(tr("choose_file"))
 
-        # Статусы в выпадающем списке формы
         current_status_data = self.inputs["status"].currentData()
         self.inputs["status"].blockSignals(True)
         self.inputs["status"].clear()
@@ -156,10 +167,8 @@ class BookTrackerApp(QMainWindow):
         self.inputs["status"].setCurrentIndex(max(idx, 0))
         self.inputs["status"].blockSignals(False)
 
-        # Главная страница: placeholder поиска
         self.search_input.setPlaceholderText(tr("search_ph"))
 
-        # Фильтр жанров
         self.filter_genre.blockSignals(True)
         current_genre = self.filter_genre.currentText()
         self.filter_genre.clear()
@@ -170,7 +179,6 @@ class BookTrackerApp(QMainWindow):
         self.filter_genre.setCurrentIndex(max(idx, 0))
         self.filter_genre.blockSignals(False)
 
-        # Фильтр статусов
         current_status_filter = self.filter_status.currentData()
         self.filter_status.blockSignals(True)
         self.filter_status.clear()
@@ -181,7 +189,6 @@ class BookTrackerApp(QMainWindow):
         self.filter_status.setCurrentIndex(max(idx, 0))
         self.filter_status.blockSignals(False)
 
-        # Сортировка — пересоздаём тексты
         sort_texts = [
             tr("sort_order_new"), tr("sort_order_old"), tr("sort_none"),
             tr("sort_title_up"), tr("sort_title_down"),
@@ -196,25 +203,18 @@ class BookTrackerApp(QMainWindow):
         self.sort_box.setCurrentIndex(min(current_sort_idx, len(sort_texts) - 1))
         self.sort_box.blockSignals(False)
 
-        # Кнопки панели
         self.btn_export.setText(tr("export"))
         self.btn_import.setText(tr("import"))
         self.btn_reset.setText(tr("reset"))
 
-        # Пагинация
         self.btn_prev.setText(tr("prev_page"))
         self.btn_next.setText(tr("next_page"))
         self._update_pager()
-
-        # Перерисовываем карточки книг
         self._render_page()
 
-        # Статистика, если активна вкладка
         if self.tabs.currentWidget() == self.stats_page:
             self._refresh_stats()
 
-    # ============================================================
-    # Остальные методы (без изменений)
     # ============================================================
     def _on_tab_changed(self, index):
         focused = QApplication.focusWidget()
@@ -229,8 +229,6 @@ class BookTrackerApp(QMainWindow):
         if self.tabs.currentWidget() == self.stats_page:
             self._refresh_stats()
 
-    # ============================================================
-    # Форма
     # ============================================================
     def _build_form_page(self):
         layout = QVBoxLayout(self.form_page)
@@ -272,7 +270,7 @@ class BookTrackerApp(QMainWindow):
         cover_layout = QHBoxLayout()
         self.cover_path_input = QLineEdit()
         self.cover_path_input.setReadOnly(True)
-        self.btn_cover = QPushButton(tr("choose_file"))  # ← сохраняем ссылку
+        self.btn_cover = QPushButton(tr("choose_file"))
         self.btn_cover.clicked.connect(self.select_cover)
         cover_layout.addWidget(self.cover_path_input)
         cover_layout.addWidget(self.btn_cover)
@@ -420,8 +418,7 @@ class BookTrackerApp(QMainWindow):
                         source_cover, data["title"]
                     )
                     if not final_cover:
-                        warning_ok(self, tr("cover_lbl"),
-                                   tr("cover_saved_without"))
+                        warning_ok(self, tr("cover_lbl"), tr("cover_saved_without"))
                 new_book = self.tracker.add_book(
                     data["title"], data["author"], data["year"],
                     data["genre"], data["rating"], data["plot"],
@@ -471,7 +468,8 @@ class BookTrackerApp(QMainWindow):
         else:
             idx = self.inputs["status"].findData(DEFAULT_STATUS)
             self.inputs["status"].setCurrentIndex(max(idx, 0))
-        self.cover_path_input.setText(book.cover_path or "")
+        # показываем РАЗРЕШЁННЫЙ абсолютный путь к существующей обложке
+        self.cover_path_input.setText(_resolve_cover_path(book.cover_path))
         self.cover_changed = False
         self.btn_save.setText(tr("save_changes"))
         self.tabs.setTabText(1, tr("tab_edit"))
@@ -480,8 +478,6 @@ class BookTrackerApp(QMainWindow):
         if focused is not None:
             focused.clearFocus()
 
-    # ============================================================
-    # Главная страница
     # ============================================================
     def _build_main_page(self):
         layout = QVBoxLayout(self.main_page)
@@ -629,7 +625,6 @@ class BookTrackerApp(QMainWindow):
             informational_ok(self, tr("import_result_title"), msg)
             self.tracker.cleanup_orphan_covers()
             self.books_changed.emit()
-            self.books_changed.emit()
         finally:
             self._set_busy(False)
 
@@ -739,7 +734,6 @@ class BookTrackerApp(QMainWindow):
             if w is not None:
                 w.deleteLater()
 
-    # ---------------- пагинация ----------------
     def _total_pages(self):
         total = len(self._filtered_books)
         if total == 0:
@@ -752,9 +746,7 @@ class BookTrackerApp(QMainWindow):
             self.current_page = total_pages - 1
         if self.current_page < 0:
             self.current_page = 0
-        self.page_label.setText(
-            tr("page_label", self.current_page + 1, total_pages)
-        )
+        self.page_label.setText(tr("page_label", self.current_page + 1, total_pages))
         self.btn_prev.setEnabled(self.current_page > 0)
         self.btn_next.setEnabled(self.current_page < total_pages - 1)
 
@@ -790,6 +782,7 @@ class BookTrackerApp(QMainWindow):
             for index, book in enumerate(page_books):
                 row = index // COLUMNS
                 col = index % COLUMNS
+                # передаём BASE_DIR (папка exe), BookCard сам резолвит covers/...
                 card = BookCard(
                     book, BASE_DIR,
                     on_details=lambda b: show_book_details_dialog(self, b, BASE_DIR),
@@ -802,9 +795,10 @@ class BookTrackerApp(QMainWindow):
 
     def refresh_main_page(self):
         all_books = self.tracker.get_all_books()
+        # ВАЖНО: включаем cover_path и plot, чтобы карточки обновлялись
         signature = tuple(
             (b.title, b.author, b.year, tuple(b.genre),
-             b.rating, b.status, b.order)
+             b.rating, b.status, b.order, b.cover_path, b.plot)
             for b in all_books
         )
         if signature != self._last_books_signature:

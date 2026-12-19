@@ -4,19 +4,16 @@ import logging
 import os
 import shutil
 import uuid
-
+from storage import BASE_DIR, Storage
 from models import Book, VALID_STATUSES, DEFAULT_STATUS, MAX_TITLE_LEN, MAX_AUTHOR_LEN
-from storage import Storage, BASE_DIR
 
 logger = logging.getLogger(__name__)
-
 MAX_COVER_BYTES = 5 * 1024 * 1024
 SUPPORTED_COVER_EXTS = (".jpg", ".jpeg", ".png")
 COVERS_DIR = os.path.join(BASE_DIR, "covers")
 
 
 def _file_digest(path, chunk_size=65536):
-    """Быстрый SHA-1 по содержимому файла."""
     h = hashlib.sha1()
     try:
         with open(path, "rb") as f:
@@ -31,7 +28,6 @@ def _file_digest(path, chunk_size=65536):
 
 
 class ImportResult:
-    """Результат импорта: добавлено, дубликатов, ошибок, обложек не найдено."""
     def __init__(self, added=0, duplicates=0, errors=0, missing_covers=0):
         self.added = added
         self.duplicates = duplicates
@@ -56,25 +52,22 @@ class Tracker:
     def __init__(self, storage=None):
         self.storage = storage or Storage()
         self.books = self.storage.load_books()
-        # Индекс уже существующих обложек: digest -> rel_path
         self._cover_digest_index = None
 
-    # ---------------- обложки ----------------
     @staticmethod
     def _abs_cover_path(rel_path):
         if not rel_path:
             return ""
+        # Нормализация пути для надежности
+        rel_path = str(rel_path).strip().replace("\\", "/")
         if os.path.isabs(rel_path):
-            return rel_path
-        return os.path.join(BASE_DIR, rel_path)
+            return os.path.abspath(rel_path)
+        return os.path.abspath(os.path.join(BASE_DIR, rel_path))
 
     def _referenced_covers(self):
-        """Множество абсолютных путей обложек, на которые ссылаются книги."""
         return {self._abs_cover_path(b.cover_path) for b in self.books if b.cover_path}
 
     def _delete_cover_file(self, rel_path, force=False):
-        """Удаляет файл обложки. Если force=False — только если на него
-        не ссылается ни одна книга."""
         if not rel_path:
             return
         abs_path = self._abs_cover_path(rel_path)
@@ -84,13 +77,11 @@ class Tracker:
             return
         try:
             os.remove(abs_path)
-            # Сбрасываем индекс digest
             self._cover_digest_index = None
         except OSError as e:
             logger.warning("Не удалось удалить обложку %s: %s", abs_path, e)
 
     def _build_cover_digest_index(self):
-        """Индексирует все файлы в covers/ по SHA-1 содержимого."""
         index = {}
         if not os.path.isdir(COVERS_DIR):
             self._cover_digest_index = index
@@ -113,7 +104,6 @@ class Tracker:
         return self._cover_digest_index
 
     def _find_existing_cover_by_digest(self, source_path):
-        """Если в covers/ уже есть файл с тем же содержимым — вернуть его rel_path."""
         digest = _file_digest(source_path)
         if not digest:
             return ""
@@ -121,11 +111,6 @@ class Tracker:
         return index.get(digest, "")
 
     def copy_cover_into_covers(self, source_cover, title):
-        """Копирует обложку в covers/.
-
-        Если в covers/ уже есть файл с тем же содержимым — переиспользует его
-        и не создаёт дубликат.
-        """
         if not (source_cover and os.path.isfile(source_cover)):
             return ""
         ext = os.path.splitext(source_cover)[1].lower()
@@ -137,13 +122,11 @@ class Tracker:
             return ""
         if size > MAX_COVER_BYTES:
             return ""
-
-        # 1) Переиспользуем существующую обложку с тем же содержимым
+        
         existing = self._find_existing_cover_by_digest(source_cover)
         if existing:
             return existing
-
-        # 2) Копируем с уникальным именем
+        
         safe_title = "".join(
             c for c in title if c.isalnum() or c in (" ", "_")
         ).rstrip().replace(" ", "_")[:30] or "cover"
@@ -156,8 +139,6 @@ class Tracker:
             logger.warning("Не удалось скопировать обложку: %s", e)
             return ""
         rel_path = f"covers/{new_filename}"
-
-        # Обновляем индекс digest
         digest = _file_digest(final_abs_path)
         if digest:
             if self._cover_digest_index is None:
@@ -165,11 +146,7 @@ class Tracker:
             self._cover_digest_index[digest] = rel_path
         return rel_path
 
-    # Алиас для обратной совместимости
-    _copy_cover_into_covers = copy_cover_into_covers
-
     def cleanup_orphan_covers(self):
-        """Удаляет из covers/ файлы, на которые не ссылается ни одна книга."""
         if not os.path.isdir(COVERS_DIR):
             return 0
         referenced = self._referenced_covers()
@@ -192,7 +169,6 @@ class Tracker:
             self._cover_digest_index = None
         return removed
 
-    # ---------------- вспомогательное ----------------
     def _next_order(self):
         if not self.books:
             return 1
@@ -210,7 +186,6 @@ class Tracker:
             return False
         return True
 
-    # ---------------- CRUD ----------------
     def add_book(self, title, author, year, genre, rating, plot,
                  cover_path, status):
         title = (title or "").strip()
@@ -219,13 +194,11 @@ class Tracker:
             return None
         if not self._validate_lengths(title, author):
             return None
-
         new_book = Book(title, author, year, genre, rating, plot,
                         cover_path, status, order=self._next_order())
         self.books.append(new_book)
         if not self.storage.save_books(self.books):
             self.books.remove(new_book)
-            # Удаляем обложку, только если на неё никто не ссылается
             self._delete_cover_file(cover_path, force=False)
             return None
         return new_book
@@ -238,7 +211,6 @@ class Tracker:
             return False
         if not self._validate_lengths(title, author):
             return False
-
         old_state = (
             book.title, book.author, book.year, list(book.genre),
             book.rating, book.plot, book.cover_path, book.status
@@ -270,7 +242,6 @@ class Tracker:
             self.books.append(book)
             self._renumber_orders()
             return False
-        # Удаляем обложку, только если на неё не ссылается другая книга
         if old_cover:
             self._delete_cover_file(old_cover, force=False)
         return True
@@ -278,7 +249,6 @@ class Tracker:
     def get_all_books(self):
         return list(self.books)
 
-    # ---------------- экспорт / импорт ----------------
     def export_to(self, filename):
         try:
             with open(filename, "w", encoding="utf-8") as f:
@@ -296,18 +266,15 @@ class Tracker:
         stem = os.path.splitext(basename)[0]
         parts = stem.rsplit("_", 1)
         title_part = parts[0] if len(parts) == 2 else stem
-
         candidates = []
         if os.path.isabs(rel_path):
             candidates.append(rel_path)
         else:
             candidates.append(os.path.join(import_dir, rel_path))
             candidates.append(os.path.join(BASE_DIR, rel_path))
-
         for c in candidates:
             if os.path.isfile(c):
                 return c
-
         if os.path.isdir(COVERS_DIR):
             for fn in os.listdir(COVERS_DIR):
                 if (fn.startswith(title_part)
@@ -327,43 +294,34 @@ class Tracker:
         except (json.JSONDecodeError, OSError, ValueError) as e:
             logger.warning("Импорт не удался: %s", e)
             return ImportResult(errors=1)
-
         if not isinstance(data, list):
             return ImportResult(errors=1)
-
         import_dir = os.path.dirname(os.path.abspath(filename))
         existing = {b.dedup_key() for b in self.books}
-
-        # Свежий индекс digest'ов перед импортом
         self._build_cover_digest_index()
-
         added_books = []
         copied_covers = []
         duplicates = 0
         errors = 0
         missing_covers = 0
-
         for item in data:
             if not isinstance(item, dict):
                 errors += 1
                 continue
-            if not item.get("title") or not item.get("author"):
+            clean_item = {k.strip(): v for k, v in item.items()}
+            if not clean_item.get("title") or not clean_item.get("author"):
                 errors += 1
                 continue
-
-            book = Book.from_dict(item, fallback_order=0)
+            book = Book.from_dict(clean_item, fallback_order=0)
             key = book.dedup_key()
             if key in existing:
                 duplicates += 1
                 continue
-
             src = self._find_cover_fuzzy(book.cover_path, import_dir)
             if src:
                 new_rel = self.copy_cover_into_covers(src, book.title)
                 if new_rel:
                     book.cover_path = new_rel
-                    # Если файл реально скопирован (а не переиспользован),
-                    # запоминаем для отката
                     abs_new = self._abs_cover_path(new_rel)
                     if abs_new not in {
                         self._abs_cover_path(c) for c in copied_covers
@@ -373,18 +331,14 @@ class Tracker:
                     missing_covers += 1
             elif book.cover_path:
                 missing_covers += 1
-
             book.order = 0
             added_books.append(book)
             existing.add(key)
-
         if not added_books:
             return ImportResult(0, duplicates, errors, missing_covers)
-
         next_order = self._next_order()
         for i, b in enumerate(added_books):
             b.order = next_order + i
-
         self.books.extend(added_books)
         if not self.storage.save_books(self.books):
             for b in added_books:
@@ -393,5 +347,4 @@ class Tracker:
             for c in copied_covers:
                 self._delete_cover_file(c, force=False)
             return ImportResult(0, duplicates, errors + 1, missing_covers)
-
         return ImportResult(len(added_books), duplicates, errors, missing_covers)

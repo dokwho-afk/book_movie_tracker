@@ -23,23 +23,25 @@ def normalize_path(path, base_dir):
     if not path:
         return ""
     
-    # Нормализуем разделители
-    path = str(path).replace("\\", "/")
+    # Нормализуем разделители и убираем лишние пробелы
+    path = str(path).strip().replace("\\", "/")
     
-    # Определяем базовые пути
     base_abs = os.path.abspath(base_dir)
     covers_abs = os.path.abspath(os.path.join(base_abs, "covers"))
     
-    # Если путь уже абсолютный, проверяем его напрямую
+    # Собираем абсолютный путь кандидата
     if os.path.isabs(path):
         candidate = os.path.abspath(path)
     else:
-        # Собираем путь относительно base_dir
         candidate = os.path.abspath(os.path.join(base_abs, path))
     
     # Проверка безопасности: путь должен начинаться с covers_abs
-    # Используем startswith для надежности вместо commonpath
-    if not candidate.startswith(covers_abs + os.sep) and candidate != covers_abs:
+    # Используем startswith вместо commonpath для надежности на Windows
+    norm_candidate = candidate.replace("\\", "/")
+    norm_covers = covers_abs.replace("\\", "/")
+    
+    if not (norm_candidate.startswith(norm_covers + "/") or 
+            norm_candidate == norm_covers):
         return ""
         
     # Проверяем существование файла
@@ -50,7 +52,6 @@ def normalize_path(path, base_dir):
 
 
 def _load_cover(path, base_dir, logical_w=COVER_W, logical_h=COVER_H, dpr=2):
-    """Загружает реальную обложку, масштабирует с учётом dpr."""
     abs_path = normalize_path(path, base_dir)
     if not abs_path:
         return QPixmap()
@@ -59,16 +60,12 @@ def _load_cover(path, base_dir, logical_w=COVER_W, logical_h=COVER_H, dpr=2):
         return QPixmap()
     target_w = logical_w * dpr
     target_h = logical_h * dpr
-    scaled = raw.scaled(
-        target_w, target_h,
-        Qt.KeepAspectRatio, Qt.SmoothTransformation
-    )
+    scaled = raw.scaled(target_w, target_h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     scaled.setDevicePixelRatio(dpr)
     return scaled
 
 
 def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
-    """Векторная заглушка обложки."""
     phys_w = logical_w * dpr
     phys_h = logical_h * dpr
     pix = QPixmap(phys_w, phys_h)
@@ -80,7 +77,6 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
     W = float(logical_w)
     H = float(logical_h)
     
-    # --- Фон: мягкий вертикальный градиент ---
     bg = QLinearGradient(0, 0, 0, H)
     bg.setColorAt(0.0, QColor("#EEF1FB"))
     bg.setColorAt(0.55, QColor("#E3E8F7"))
@@ -89,12 +85,10 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
     p.setBrush(QBrush(bg))
     p.drawRoundedRect(QRectF(0, 0, W, H), 6, 6)
     
-    # --- Внешняя тонкая рамка ---
     p.setBrush(Qt.NoBrush)
     p.setPen(QPen(QColor("#C3CAE0"), 1))
     p.drawRoundedRect(QRectF(0.5, 0.5, W - 1, H - 1), 6, 6)
     
-    # --- Корешок слева ---
     spine_w = 12.0
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#CFD6EC"))
@@ -103,7 +97,6 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
     p.setPen(QPen(QColor("#B9C1DB"), 1))
     p.drawLine(QPointF(spine_w, 1), QPointF(spine_w, H - 1))
     
-    # --- Лист книги внутри ---
     pad_l = spine_w + 8
     pad_r = 8
     pad_t = 12
@@ -113,25 +106,21 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
     p.setBrush(QColor("#FBFCFE"))
     p.drawRoundedRect(page_rect, 4, 4)
     
-    # --- Строки текста ---
     line_x0 = page_rect.left() + 8
     line_x1 = page_rect.right() - 8
     y = page_rect.top() + 14
     
-    # Заголовок (2 короткие строки)
     p.setPen(QPen(QColor("#8E99BE"), 3.0, Qt.SolidLine, Qt.RoundCap))
     p.drawLine(QPointF(line_x0, y), QPointF(line_x1 - 18, y))
     y += 8
     p.drawLine(QPointF(line_x0, y), QPointF(line_x1 - 40, y))
     y += 12
     
-    # Основной текст
     p.setPen(QPen(QColor("#B7C0DA"), 2.2, Qt.SolidLine, Qt.RoundCap))
     while y < page_rect.bottom() - 14:
         p.drawLine(QPointF(line_x0, y), QPointF(line_x1, y))
         y += 9
         
-    # --- Закладка-лента сверху справа ---
     ribbon_x = page_rect.right() - 14
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#EF5350"))
@@ -143,7 +132,6 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
         QPointF(ribbon_x, page_rect.top() + 24),
     ]))
     
-    # --- Звезда внизу справа ---
     star_center = QPointF(page_rect.right() - 10, page_rect.bottom() - 8)
     star_points = []
     for i in range(10):
@@ -157,7 +145,6 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
     p.setBrush(QColor("#FFCA28"))
     p.drawPolygon(QPolygonF(star_points))
     
-    # --- Подпись «НЕТ ОБЛОЖКИ» внизу ---
     if logical_h >= 120:
         p.setPen(QColor("#8E99BE"))
         font = QFont()
@@ -173,7 +160,6 @@ def make_placeholder_cover(logical_w=COVER_W, logical_h=COVER_H, dpr=2):
 
 
 def cover_pixmap_for_label(book, base_dir, logical_w, logical_h, dpr=2):
-    """Возвращает готовый QPixmap (реальная обложка или заглушка)."""
     pix = _load_cover(book.cover_path, base_dir, logical_w, logical_h, dpr)
     if not pix.isNull():
         return pix
@@ -181,7 +167,6 @@ def cover_pixmap_for_label(book, base_dir, logical_w, logical_h, dpr=2):
 
 
 class RuTextEdit(QTextEdit):
-    """QTextEdit с русским контекстным меню."""
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setContextMenuPolicy(Qt.CustomContextMenu)

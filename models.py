@@ -1,20 +1,30 @@
 import re
 
-VALID_STATUSES = ("Прочитано", "Читаю", "Хочу")
-DEFAULT_STATUS = "Хочу"
+VALID_BOOK_STATUSES = ("Прочитано", "Читаю", "Хочу")
+VALID_MOVIE_STATUSES = ("Просмотрено", "Смотрю", "Хочу")
+DEFAULT_BOOK_STATUS = "Хочу"
+DEFAULT_MOVIE_STATUS = "Хочу"
 
-STATUS_I18N_KEYS = {
+BOOK_STATUS_I18N = {
     "Прочитано": "read",
     "Читаю": "reading",
+    "Хочу": "want",
+}
+MOVIE_STATUS_I18N = {
+    "Просмотрено": "watched",
+    "Смотрю": "watching",
     "Хочу": "want",
 }
 
 MAX_TITLE_LEN = 200
 MAX_AUTHOR_LEN = 200
+MAX_DIRECTOR_LEN = 200
+
+BOOK_MAX_RATING = 5
+MOVIE_MAX_RATING = 10
 
 
 def normalize_author_key(author):
-    """Ключ для сравнения дубликатов: регистр, пробелы, порядок соавторов."""
     if not author:
         return ""
     parts = re.split(r"[,;&]", author)
@@ -23,7 +33,6 @@ def normalize_author_key(author):
 
 
 def split_authors(author_str):
-    """Разбивает строку авторов на список имён (без сортировки)."""
     if not author_str:
         return []
     parts = re.split(r"[,;&]", author_str)
@@ -35,23 +44,36 @@ def split_authors(author_str):
     return result
 
 
-class Book:
-    def __init__(self, title, author, year, genre, rating, plot,
-                 cover_path, status=DEFAULT_STATUS, order=0):
+class MediaItem:
+    KIND = "media"
+    VALID_STATUSES = ()
+    DEFAULT_STATUS = ""
+    STATUS_I18N = {}
+    PERSON_FIELD = "author"
+    PERSON_LABEL_KEY = "author_lbl"
+    COVERS_SUBDIR = "covers"
+    MAX_RATING = 5
+
+    def __init__(self, title, person, year, genre, rating, plot,
+                 cover_path, status=None, order=0):
         self.title = title
-        self.author = author
         self.year = year
         self.genre = list(genre) if genre else []
         self.rating = rating
         self.plot = plot
         self.cover_path = cover_path
-        self.status = status if status in VALID_STATUSES else DEFAULT_STATUS
+        self.status = status if status in self.VALID_STATUSES else self.DEFAULT_STATUS
         self.order = order
+        setattr(self, self.PERSON_FIELD, person)
+
+    @property
+    def person(self):
+        return getattr(self, self.PERSON_FIELD)
 
     def to_dict(self):
         return {
             "title": self.title,
-            "author": self.author,
+            self.PERSON_FIELD: self.person,
             "year": self.year,
             "genre": list(self.genre),
             "rating": self.rating,
@@ -62,8 +84,7 @@ class Book:
         }
 
     @classmethod
-    def from_dict(cls, data, fallback_order=0):
-        raw_genre = data.get("genre", [])
+    def _parse_genre(cls, raw_genre):
         if isinstance(raw_genre, str):
             genre = [g.strip() for g in raw_genre.split(",") if g.strip()]
         elif isinstance(raw_genre, list):
@@ -77,52 +98,126 @@ class Book:
             if key not in seen:
                 seen.add(key)
                 norm.append(g)
-        genre = norm
+        return norm
 
+    @classmethod
+    def _parse_rating(cls, raw_rating):
+        if raw_rating in (None, "", 0, "0"):
+            return None
         try:
-            year = int(data.get("year", 0))
+            rating = int(raw_rating)
+            if not (1 <= rating <= cls.MAX_RATING):
+                return None
+        except (TypeError, ValueError):
+            return None
+        return rating
+
+    @classmethod
+    def _parse_year(cls, raw):
+        try:
+            year = int(raw)
         except (TypeError, ValueError):
             year = 0
-        year = max(0, min(year, 2100))
+        return max(0, min(year, 2100))
 
-        raw_rating = data.get("rating", None)
-        if raw_rating in (None, "", 0, "0"):
-            rating = None
-        else:
-            try:
-                rating = int(raw_rating)
-                if not (1 <= rating <= 5):
-                    rating = None
-            except (TypeError, ValueError):
-                rating = None
+    @classmethod
+    def from_dict(cls, data, fallback_order=0):
+        raise NotImplementedError
 
-        status = data.get("status", DEFAULT_STATUS)
-        if status not in VALID_STATUSES:
-            status = DEFAULT_STATUS
+    def dedup_key(self):
+        return (
+            " ".join(self.title.lower().split()),
+            normalize_author_key(self.person),
+        )
 
+
+class Book(MediaItem):
+    KIND = "book"
+    VALID_STATUSES = VALID_BOOK_STATUSES
+    DEFAULT_STATUS = DEFAULT_BOOK_STATUS
+    STATUS_I18N = BOOK_STATUS_I18N
+    PERSON_FIELD = "author"
+    PERSON_LABEL_KEY = "author_lbl"
+    COVERS_SUBDIR = "covers"
+    MAX_RATING = BOOK_MAX_RATING
+
+    def __init__(self, title, author, year, genre, rating, plot,
+                 cover_path, status=DEFAULT_BOOK_STATUS, order=0):
+        super().__init__(title, author, year, genre, rating, plot,
+                         cover_path, status, order)
+
+    @classmethod
+    def from_dict(cls, data, fallback_order=0):
+        status = data.get("status", cls.DEFAULT_STATUS)
+        if status not in cls.VALID_STATUSES:
+            status = cls.DEFAULT_STATUS
         try:
             order = int(data.get("order", fallback_order))
         except (TypeError, ValueError):
             order = fallback_order
-
         return cls(
             title=str(data.get("title", "Без названия")).strip() or "Без названия",
             author=str(data.get("author", "Неизвестен")).strip() or "Неизвестен",
-            year=year,
-            genre=genre,
-            rating=rating,
+            year=cls._parse_year(data.get("year", 0)),
+            genre=cls._parse_genre(data.get("genre", [])),
+            rating=cls._parse_rating(data.get("rating", None)),
             plot=data.get("plot", "") or "",
             cover_path=data.get("cover_path", "") or "",
             status=status,
             order=order,
         )
 
-    def dedup_key(self):
-        return (
-            " ".join(self.title.lower().split()),
-            normalize_author_key(self.author),
+
+class Movie(MediaItem):
+    KIND = "movie"
+    VALID_STATUSES = VALID_MOVIE_STATUSES
+    DEFAULT_STATUS = DEFAULT_MOVIE_STATUS
+    STATUS_I18N = MOVIE_STATUS_I18N
+    PERSON_FIELD = "director"
+    PERSON_LABEL_KEY = "director_lbl"
+    COVERS_SUBDIR = "movie_covers"
+    MAX_RATING = MOVIE_MAX_RATING
+
+    def __init__(self, title, director, year, genre, rating, plot,
+                 cover_path, status=DEFAULT_MOVIE_STATUS, order=0,
+                 duration=0):
+        super().__init__(title, director, year, genre, rating, plot,
+                         cover_path, status, order)
+        self.duration = int(duration) if duration else 0
+
+    def to_dict(self):
+        d = super().to_dict()
+        d["duration"] = self.duration
+        return d
+
+    @classmethod
+    def from_dict(cls, data, fallback_order=0):
+        status = data.get("status", cls.DEFAULT_STATUS)
+        if status not in cls.VALID_STATUSES:
+            status = cls.DEFAULT_STATUS
+        try:
+            order = int(data.get("order", fallback_order))
+        except (TypeError, ValueError):
+            order = fallback_order
+        try:
+            duration = int(data.get("duration", 0))
+            if duration < 0:
+                duration = 0
+        except (TypeError, ValueError):
+            duration = 0
+        return cls(
+            title=str(data.get("title", "Без названия")).strip() or "Без названия",
+            director=str(data.get("director", "Неизвестен")).strip() or "Неизвестен",
+            year=cls._parse_year(data.get("year", 0)),
+            genre=cls._parse_genre(data.get("genre", [])),
+            rating=cls._parse_rating(data.get("rating", None)),
+            plot=data.get("plot", "") or "",
+            cover_path=data.get("cover_path", "") or "",
+            status=status,
+            order=order,
+            duration=duration,
         )
 
 
-def status_display_key(status):
-    return STATUS_I18N_KEYS.get(status, "want")
+def status_display_key(status, cls=Book):
+    return cls.STATUS_I18N.get(status, "want")

@@ -4,13 +4,16 @@ import logging
 import os
 import shutil
 import uuid
-from storage import BASE_DIR, Storage
-from models import Book, VALID_STATUSES, DEFAULT_STATUS, MAX_TITLE_LEN, MAX_AUTHOR_LEN
+
+from storage import BASE_DIR, Storage, get_covers_dir
+from models import (
+    Book, Movie,
+    MAX_TITLE_LEN, MAX_AUTHOR_LEN, MAX_DIRECTOR_LEN,
+)
 
 logger = logging.getLogger(__name__)
 MAX_COVER_BYTES = 5 * 1024 * 1024
 SUPPORTED_COVER_EXTS = (".jpg", ".jpeg", ".png")
-COVERS_DIR = os.path.join(BASE_DIR, "covers")
 
 
 def _file_digest(path, chunk_size=65536):
@@ -48,17 +51,23 @@ class ImportResult:
                 f"errors={self.errors}, missing_covers={self.missing_covers})")
 
 
-class Tracker:
+class BaseTracker:
+    MODEL_CLS = Book
+    COVERS_SUBDIR = "covers"
+    MAX_PERSON_LEN = MAX_AUTHOR_LEN
+
     def __init__(self, storage=None):
-        self.storage = storage or Storage()
+        self.storage = storage or Storage(
+            filename="books.json" if self.MODEL_CLS is Book else "movies.json",
+            model_cls=self.MODEL_CLS,
+        )
+        self.COVERS_DIR = get_covers_dir(self.COVERS_SUBDIR)
         self.books = self.storage.load_books()
         self._cover_digest_index = None
 
-    @staticmethod
-    def _abs_cover_path(rel_path):
+    def _abs_cover_path(self, rel_path):
         if not rel_path:
             return ""
-        # Нормализация пути для надежности
         rel_path = str(rel_path).strip().replace("\\", "/")
         if os.path.isabs(rel_path):
             return os.path.abspath(rel_path)
@@ -83,18 +92,18 @@ class Tracker:
 
     def _build_cover_digest_index(self):
         index = {}
-        if not os.path.isdir(COVERS_DIR):
+        if not os.path.isdir(self.COVERS_DIR):
             self._cover_digest_index = index
             return index
-        for fn in os.listdir(COVERS_DIR):
+        for fn in os.listdir(self.COVERS_DIR):
             if os.path.splitext(fn)[1].lower() not in SUPPORTED_COVER_EXTS:
                 continue
-            abs_path = os.path.join(COVERS_DIR, fn)
+            abs_path = os.path.join(self.COVERS_DIR, fn)
             if not os.path.isfile(abs_path):
                 continue
             digest = _file_digest(abs_path)
             if digest and digest not in index:
-                index[digest] = f"covers/{fn}"
+                index[digest] = f"{self.COVERS_SUBDIR}/{fn}"
         self._cover_digest_index = index
         return index
 
@@ -122,23 +131,21 @@ class Tracker:
             return ""
         if size > MAX_COVER_BYTES:
             return ""
-        
         existing = self._find_existing_cover_by_digest(source_cover)
         if existing:
             return existing
-        
         safe_title = "".join(
             c for c in title if c.isalnum() or c in (" ", "_")
         ).rstrip().replace(" ", "_")[:30] or "cover"
         new_filename = f"{safe_title}_{uuid.uuid4().hex[:12]}{ext}"
-        final_abs_path = os.path.join(COVERS_DIR, new_filename)
-        os.makedirs(COVERS_DIR, exist_ok=True)
+        final_abs_path = os.path.join(self.COVERS_DIR, new_filename)
+        os.makedirs(self.COVERS_DIR, exist_ok=True)
         try:
             shutil.copy2(source_cover, final_abs_path)
         except OSError as e:
             logger.warning("Не удалось скопировать обложку: %s", e)
             return ""
-        rel_path = f"covers/{new_filename}"
+        rel_path = f"{self.COVERS_SUBDIR}/{new_filename}"
         digest = _file_digest(final_abs_path)
         if digest:
             if self._cover_digest_index is None:
@@ -147,14 +154,14 @@ class Tracker:
         return rel_path
 
     def cleanup_orphan_covers(self):
-        if not os.path.isdir(COVERS_DIR):
+        if not os.path.isdir(self.COVERS_DIR):
             return 0
         referenced = self._referenced_covers()
         removed = 0
-        for fn in os.listdir(COVERS_DIR):
+        for fn in os.listdir(self.COVERS_DIR):
             if os.path.splitext(fn)[1].lower() not in SUPPORTED_COVER_EXTS:
                 continue
-            abs_path = os.path.join(COVERS_DIR, fn)
+            abs_path = os.path.join(self.COVERS_DIR, fn)
             if not os.path.isfile(abs_path):
                 continue
             if abs_path in referenced:
@@ -163,8 +170,7 @@ class Tracker:
                 os.remove(abs_path)
                 removed += 1
             except OSError as e:
-                logger.warning("Не удалось удалить осиротевшую обложку %s: %s",
-                               abs_path, e)
+                logger.warning("Не удалось удалить осиротевшую обложку %s: %s", abs_path, e)
         if removed:
             self._cover_digest_index = None
         return removed
@@ -180,66 +186,84 @@ class Tracker:
             b.order = i
         return ordered
 
-    @staticmethod
-    def _validate_lengths(title, author):
-        if len(title) > MAX_TITLE_LEN or len(author) > MAX_AUTHOR_LEN:
+    def _validate_lengths(self, title, person):
+        if len(title) > MAX_TITLE_LEN or len(person) > self.MAX_PERSON_LEN:
             return False
         return True
 
-    def add_book(self, title, author, year, genre, rating, plot,
-                 cover_path, status):
+    def add_book(self, title, person, year, genre, rating, plot, cover_path, status, **extra):
         title = (title or "").strip()
-        author = (author or "").strip()
-        if not title or not author:
+        person = (person or "").strip()
+        if not title or not person:
             return None
-        if not self._validate_lengths(title, author):
+        if not self._validate_lengths(title, person):
             return None
-        new_book = Book(title, author, year, genre, rating, plot,
-                        cover_path, status, order=self._next_order())
-        self.books.append(new_book)
+        if rating is not None and not (1 <= int(rating) <= self.MODEL_CLS.MAX_RATING):
+            return None
+        kwargs = dict(extra)
+        new_item = self.MODEL_CLS(
+            title, person, year, genre, rating, plot,
+            cover_path, status, order=self._next_order(), **kwargs
+        )
+        self.books.append(new_item)
         if not self.storage.save_books(self.books):
-            self.books.remove(new_book)
+            self.books.remove(new_item)
             self._delete_cover_file(cover_path, force=False)
             return None
-        return new_book
+        return new_item
 
-    def update_book(self, book, title, author, year, genre, rating, plot,
-                    cover_path, status, delete_old_cover=True):
+    def update_book(self, item, title, person, year, genre, rating, plot,
+                    cover_path, status, delete_old_cover=True, **extra):
         title = (title or "").strip()
-        author = (author or "").strip()
-        if not title or not author:
+        person = (person or "").strip()
+        if not title or not person:
             return False
-        if not self._validate_lengths(title, author):
+        if not self._validate_lengths(title, person):
             return False
-        old_state = (
-            book.title, book.author, book.year, list(book.genre),
-            book.rating, book.plot, book.cover_path, book.status
-        )
-        book.title = title
-        book.author = author
-        book.year = year
-        book.genre = list(genre) if genre else []
-        book.rating = rating
-        book.plot = plot
-        book.cover_path = cover_path
-        book.status = status if status in VALID_STATUSES else DEFAULT_STATUS
+        if rating is not None and not (1 <= int(rating) <= item.MAX_RATING):
+            return False
+        old_state = {
+            "title": item.title,
+            "person": item.person,
+            "year": item.year,
+            "genre": list(item.genre),
+            "rating": item.rating,
+            "plot": item.plot,
+            "cover_path": item.cover_path,
+            "status": item.status,
+        }
+        if isinstance(item, Movie):
+            old_state["duration"] = item.duration
+        item.title = title
+        setattr(item, item.PERSON_FIELD, person)
+        item.year = year
+        item.genre = list(genre) if genre else []
+        item.rating = rating
+        item.plot = plot
+        item.cover_path = cover_path
+        item.status = status if status in item.VALID_STATUSES else item.DEFAULT_STATUS
+        if isinstance(item, Movie) and "duration" in extra:
+            item.duration = int(extra["duration"] or 0)
         if not self.storage.save_books(self.books):
-            (book.title, book.author, book.year, book.genre,
-             book.rating, book.plot, book.cover_path, book.status) = old_state
+            for k, v in old_state.items():
+                if k == "person":
+                    setattr(item, item.PERSON_FIELD, v)
+                else:
+                    setattr(item, k, v)
             return False
-        old_cover = old_state[6]
+        old_cover = old_state["cover_path"]
         if delete_old_cover and old_cover and old_cover != cover_path:
             self._delete_cover_file(old_cover, force=False)
         return True
 
-    def remove_book(self, book):
-        if book not in self.books:
+    def remove_book(self, item):
+        if item not in self.books:
             return False
-        old_cover = book.cover_path
-        self.books.remove(book)
+        old_cover = item.cover_path
+        self.books.remove(item)
         self._renumber_orders()
         if not self.storage.save_books(self.books):
-            self.books.append(book)
+            self.books.append(item)
             self._renumber_orders()
             return False
         if old_cover:
@@ -275,11 +299,11 @@ class Tracker:
         for c in candidates:
             if os.path.isfile(c):
                 return c
-        if os.path.isdir(COVERS_DIR):
-            for fn in os.listdir(COVERS_DIR):
+        if os.path.isdir(self.COVERS_DIR):
+            for fn in os.listdir(self.COVERS_DIR):
                 if (fn.startswith(title_part)
                         and os.path.splitext(fn)[1].lower() in SUPPORTED_COVER_EXTS):
-                    return os.path.join(COVERS_DIR, fn)
+                    return os.path.join(self.COVERS_DIR, fn)
         if os.path.isdir(import_dir):
             for fn in os.listdir(import_dir):
                 if (fn.startswith(title_part)
@@ -299,7 +323,7 @@ class Tracker:
         import_dir = os.path.dirname(os.path.abspath(filename))
         existing = {b.dedup_key() for b in self.books}
         self._build_cover_digest_index()
-        added_books = []
+        added_items = []
         copied_covers = []
         duplicates = 0
         errors = 0
@@ -309,42 +333,76 @@ class Tracker:
                 errors += 1
                 continue
             clean_item = {k.strip(): v for k, v in item.items()}
-            if not clean_item.get("title") or not clean_item.get("author"):
+            if not clean_item.get("title") or not clean_item.get(self.MODEL_CLS.PERSON_FIELD):
                 errors += 1
                 continue
-            book = Book.from_dict(clean_item, fallback_order=0)
-            key = book.dedup_key()
+            obj = self.MODEL_CLS.from_dict(clean_item, fallback_order=0)
+            key = obj.dedup_key()
             if key in existing:
                 duplicates += 1
                 continue
-            src = self._find_cover_fuzzy(book.cover_path, import_dir)
+            src = self._find_cover_fuzzy(obj.cover_path, import_dir)
             if src:
-                new_rel = self.copy_cover_into_covers(src, book.title)
+                new_rel = self.copy_cover_into_covers(src, obj.title)
                 if new_rel:
-                    book.cover_path = new_rel
+                    obj.cover_path = new_rel
                     abs_new = self._abs_cover_path(new_rel)
-                    if abs_new not in {
-                        self._abs_cover_path(c) for c in copied_covers
-                    }:
+                    if abs_new not in {self._abs_cover_path(c) for c in copied_covers}:
                         copied_covers.append(new_rel)
                 else:
                     missing_covers += 1
-            elif book.cover_path:
+            elif obj.cover_path:
                 missing_covers += 1
-            book.order = 0
-            added_books.append(book)
+            obj.order = 0
+            added_items.append(obj)
             existing.add(key)
-        if not added_books:
+        if not added_items:
             return ImportResult(0, duplicates, errors, missing_covers)
         next_order = self._next_order()
-        for i, b in enumerate(added_books):
+        for i, b in enumerate(added_items):
             b.order = next_order + i
-        self.books.extend(added_books)
+        self.books.extend(added_items)
         if not self.storage.save_books(self.books):
-            for b in added_books:
+            for b in added_items:
                 if b in self.books:
                     self.books.remove(b)
             for c in copied_covers:
                 self._delete_cover_file(c, force=False)
             return ImportResult(0, duplicates, errors + 1, missing_covers)
-        return ImportResult(len(added_books), duplicates, errors, missing_covers)
+        return ImportResult(len(added_items), duplicates, errors, missing_covers)
+
+
+class BookTracker(BaseTracker):
+    MODEL_CLS = Book
+    COVERS_SUBDIR = "covers"
+    MAX_PERSON_LEN = MAX_AUTHOR_LEN
+
+    def __init__(self, storage=None):
+        super().__init__(storage or Storage("books.json", Book))
+
+
+class MovieTracker(BaseTracker):
+    MODEL_CLS = Movie
+    COVERS_SUBDIR = "movie_covers"
+    MAX_PERSON_LEN = MAX_DIRECTOR_LEN
+
+    def __init__(self, storage=None):
+        super().__init__(storage or Storage("movies.json", Movie))
+
+    def add_book(self, title, director, year, genre, rating, plot,
+                 cover_path, status, duration=0):
+        return super().add_book(
+            title, director, year, genre, rating, plot,
+            cover_path, status, duration=duration
+        )
+
+    def update_book(self, item, title, director, year, genre, rating, plot,
+                    cover_path, status, delete_old_cover=True, duration=0):
+        return super().update_book(
+            item, title, director, year, genre, rating, plot,
+            cover_path, status, delete_old_cover=delete_old_cover,
+            duration=duration
+        )
+
+
+Tracker = BookTracker

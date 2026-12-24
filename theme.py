@@ -1,5 +1,5 @@
 from PySide6.QtGui import QPalette, QColor
-from PySide6.QtWidgets import QApplication, QMessageBox, QDialogButtonBox
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 LIGHT_QSS = """
 * {
@@ -130,7 +130,6 @@ QMenu::separator {
 
 
 def apply_light_theme(app: QApplication):
-    """Принудительно включает светлую тему независимо от темы ОС."""
     app.setStyle("Fusion")
     pal = QPalette()
     pal.setColor(QPalette.Window, QColor("#F5F6FA"))
@@ -151,9 +150,6 @@ def apply_light_theme(app: QApplication):
     app.setStyleSheet(LIGHT_QSS)
 
 
-# ------------------------------------------------------------
-# Локализованные диалоги (Да / Нет / ОК) независимо от ОС
-# ------------------------------------------------------------
 def question_yes_no(parent, title, text, default_yes=False):
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Question)

@@ -4,11 +4,13 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from i18n import tr
+from models import Book, Movie
 
 
 class StatsPage(QWidget):
-    def __init__(self, parent=None):
+    def __init__(self, model_cls=Book, parent=None):
         super().__init__(parent)
+        self.model_cls = model_cls
         self._build_ui()
 
     def _build_ui(self):
@@ -16,7 +18,6 @@ class StatsPage(QWidget):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(30)
 
-        # ---------- Левая колонка ----------
         left_widget = QWidget()
         left_widget.setFixedWidth(300)
         left_layout = QVBoxLayout(left_widget)
@@ -53,18 +54,23 @@ class StatsPage(QWidget):
 
         left_layout.addSpacing(20)
 
-        self.top_authors_title = QLabel(tr("top_authors_title"))
-        self.top_authors_title.setStyleSheet(
+        top_persons_key = (
+            "top_authors_title"
+            if self.model_cls is Book
+            else "top_directors_title"
+        )
+        self.top_persons_title = QLabel(tr(top_persons_key))
+        self.top_persons_title.setStyleSheet(
             "font-size: 18px; font-weight: bold; border: none;"
         )
-        left_layout.addWidget(self.top_authors_title)
+        left_layout.addWidget(self.top_persons_title)
 
-        self.top_authors_text = QLabel()
-        self.top_authors_text.setStyleSheet(
+        self.top_persons_text = QLabel()
+        self.top_persons_text.setStyleSheet(
             "font-size: 14px; line-height: 1.5; border: none;"
         )
-        self.top_authors_text.setWordWrap(True)
-        left_layout.addWidget(self.top_authors_text)
+        self.top_persons_text.setWordWrap(True)
+        left_layout.addWidget(self.top_persons_text)
 
         left_layout.addSpacing(20)
 
@@ -84,19 +90,17 @@ class StatsPage(QWidget):
         left_layout.addStretch()
         layout.addWidget(left_widget)
 
-        # ---------- Центральная колонка ----------
         center_widget = QWidget()
         center_layout = QVBoxLayout(center_widget)
         center_layout.setContentsMargins(0, 0, 0, 0)
 
-        # FIX: выравниваем заголовок по центру
-        chart_title = QLabel(tr("chart_title"))
-        chart_title.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
-        chart_title.setStyleSheet(
+        self.chart_title = QLabel(tr("chart_title"))
+        self.chart_title.setAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
+        self.chart_title.setStyleSheet(
             "font-size: 18px; font-weight: bold; margin-bottom: 10px; "
             "border: none;"
         )
-        center_layout.addWidget(chart_title)
+        center_layout.addWidget(self.chart_title)
 
         self.chart_scroll = QScrollArea()
         self.chart_scroll.setWidgetResizable(True)
@@ -116,7 +120,6 @@ class StatsPage(QWidget):
 
         layout.addWidget(center_widget, stretch=1)
 
-        # ---------- Правая колонка ----------
         right_widget = QWidget()
         right_widget.setFixedWidth(300)
         right_layout = QVBoxLayout(right_widget)
@@ -160,11 +163,11 @@ class StatsPage(QWidget):
                 w.deleteLater()
 
     @staticmethod
-    def _split_authors(author_str):
+    def _split_persons(person_str):
         import re
-        if not author_str:
+        if not person_str:
             return []
-        parts = re.split(r"[,;&]", author_str)
+        parts = re.split(r"[,;&]", person_str)
         result = []
         for p in parts:
             name = " ".join(p.strip().split())
@@ -172,121 +175,128 @@ class StatsPage(QWidget):
                 result.append(name)
         return result
 
-    def refresh(self, all_books):
+    def refresh(self, all_items):
         self._clear()
-        total_books = len(all_books)
-        if total_books == 0:
+        total = len(all_items)
+        if total == 0:
             self.summary_text.setText(tr("no_data"))
             self.top_text.setText("")
-            self.top_authors_text.setText("")
+            self.top_persons_text.setText("")
             self.status_text.setText("")
             return
 
-        rated_books = [b for b in all_books if b.rating]
+        rated = [b for b in all_items if b.rating]
         avg_rating = (
-            sum(b.rating for b in rated_books) / len(rated_books)
-            if rated_books else 0
+            sum(b.rating for b in rated) / len(rated) if rated else 0
         )
 
-        # ---------- Жанры ----------
         genre_counts = {}
-        for book in all_books:
-            for genre in book.genre:
-                g_clean = genre.strip()
-                if g_clean:
-                    genre_counts[g_clean] = genre_counts.get(g_clean, 0) + 1
-
+        for it in all_items:
+            for genre in it.genre:
+                g = genre.strip()
+                if g:
+                    genre_counts[g] = genre_counts.get(g, 0) + 1
         top_genre = (
             max(genre_counts.items(), key=lambda x: x[1])
             if genre_counts else ("—", 0)
         )
 
-        # ---------- Статусы ----------
-        status_counts = {"Прочитано": 0, "Читаю": 0, "Хочу": 0}
-        for book in all_books:
-            if book.status in status_counts:
-                status_counts[book.status] += 1
+        status_counts = {s: 0 for s in self.model_cls.VALID_STATUSES}
+        for it in all_items:
+            if it.status in status_counts:
+                status_counts[it.status] += 1
 
+        is_book = self.model_cls is Book
+        total_key = "total_books" if is_book else "total_movies"
+        avg_key = "avg_rating_book" if is_book else "avg_rating_movie"
         summary = (
-            tr("total_books", total_books)
-            + tr("avg_rating", avg_rating)
+            tr(total_key, total)
+            + tr(avg_key, avg_rating)
             + tr("top_genre", top_genre[0], top_genre[1])
         )
         self.summary_text.setText(summary)
 
-        # ---------- Топ книг по оценкам ----------
-        top_books = sorted(
-            [b for b in all_books if b.rating and b.rating >= 4],
+        threshold = 3 if is_book else 7
+        top_items = sorted(
+            [b for b in all_items if b.rating and b.rating >= threshold],
             key=lambda b: (-b.rating, b.title.lower())
         )[:5]
-
-        if top_books:
-            top_text = ""
-            for b in top_books:
-                stars = "★" * b.rating + "☆" * (5 - b.rating)
-                top_text += (
+        if top_items:
+            lines = ""
+            for b in top_items:
+                if is_book:
+                    stars = "★" * b.rating + "☆" * (5 - b.rating)
+                else:
+                    stars = f"{b.rating}/10"
+                lines += (
                     f"{stars} <b>{b.title}</b><br>"
                     f"<span style='color:gray; font-size:12px;'>"
-                    f"{b.author}</span><br><br>"
+                    f"{b.person}</span><br><br>"
                 )
-            self.top_text.setText(top_text)
+            self.top_text.setText(lines)
         else:
             self.top_text.setText(tr("no_top"))
 
-        # ---------- Топ 5 любимых авторов ----------
-        author_counts = {}
-        author_display = {}
-        for book in all_books:
-            for raw in self._split_authors(book.author):
+        person_counts = {}
+        person_display = {}
+        for it in all_items:
+            for raw in self._split_persons(it.person):
                 key = " ".join(raw.lower().split())
                 if not key:
                     continue
-                author_counts[key] = author_counts.get(key, 0) + 1
-                if key not in author_display:
-                    author_display[key] = raw
-
-        top_authors = sorted(
-            author_counts.items(),
-            key=lambda x: (-x[1], author_display[x[0]].lower())
+                person_counts[key] = person_counts.get(key, 0) + 1
+                if key not in person_display:
+                    person_display[key] = raw
+        top_persons = sorted(
+            person_counts.items(),
+            key=lambda x: (-x[1], person_display[x[0]].lower())
         )[:5]
-
-        if top_authors:
-            authors_text = ""
-            for key, count in top_authors:
-                name = author_display[key]
-                authors_text += (
+        if top_persons:
+            suffix = (
+                tr("book_s_short")
+                if is_book
+                else tr("movie_s_short")
+            )
+            lines = ""
+            for key, count in top_persons:
+                name = person_display[key]
+                lines += (
                     f"📚 <b>{name}</b> — <span style='color:gray;'>"
-                    f"{count} {tr('book_s_short')}</span><br>"
+                    f"{count} {suffix}</span><br>"
                 )
-            self.top_authors_text.setText(authors_text)
+            self.top_persons_text.setText(lines)
         else:
-            self.top_authors_text.setText(tr("no_top"))
+            self.top_persons_text.setText(tr("no_top"))
 
-        # ---------- Статус чтения ----------
-        status_text = (
-            f"✅ {tr('read')}: <b>{status_counts['Прочитано']}</b><br>"
-            f"📖 {tr('reading')}: <b>{status_counts['Читаю']}</b><br>"
-            f"📚 {tr('want')}: <b>{status_counts['Хочу']}</b>"
-        )
-        self.status_text.setText(status_text)
+        if is_book:
+            status_lines = (
+                f"✅ {tr('read')}: <b>{status_counts['Прочитано']}</b><br>"
+                f"📖 {tr('reading')}: <b>{status_counts['Читаю']}</b><br>"
+                f"📚 {tr('want')}: <b>{status_counts['Хочу']}</b>"
+            )
+        else:
+            status_lines = (
+                f"✅ {tr('watched')}: <b>{status_counts['Просмотрено']}</b><br>"
+                f"🎬 {tr('watching')}: <b>{status_counts['Смотрю']}</b><br>"
+                f"📺 {tr('want')}: <b>{status_counts['Хочу']}</b>"
+            )
+        self.status_text.setText(status_lines)
 
-        # ---------- Схема жанров ----------
-        sorted_genres_chart = sorted(
+        sorted_chart = sorted(
             genre_counts.items(), key=lambda x: (-x[1], x[0].lower())
         )
         colors = [
             "#5C6BC0", "#26A69A", "#FFA726", "#EF5350",
             "#AB47BC", "#42A5F5", "#8D6E63", "#9CCC65"
         ]
-        max_count = max(1, sorted_genres_chart[0][1]) if sorted_genres_chart else 1
+        max_count = max(1, sorted_chart[0][1]) if sorted_chart else 1
 
-        for i, (genre, count) in enumerate(sorted_genres_chart):
+        for i, (genre, count) in enumerate(sorted_chart):
             row_widget = QWidget()
             row_widget.setStyleSheet("border: none;")
             row_layout = QHBoxLayout(row_widget)
             row_layout.setContentsMargins(0, 0, 0, 0)
             row_layout.setSpacing(15)
-            # FIX: убираем симметричные stretch — центрируем строку целиком
             row_layout.addStretch()
 
             name_lbl = QLabel(genre)
@@ -319,11 +329,9 @@ class StatsPage(QWidget):
             row_layout.addStretch()
             self.chart_layout.addWidget(row_widget)
 
-        # ---------- Правый список жанров ----------
-        sorted_genres_list = sorted(
+        for genre, count in sorted(
             genre_counts.items(), key=lambda x: x[0].lower()
-        )
-        for genre, count in sorted_genres_list:
+        ):
             item_widget = QWidget()
             item_widget.setStyleSheet("border: none;")
             item_layout = QHBoxLayout(item_widget)
@@ -338,3 +346,13 @@ class StatsPage(QWidget):
             item_layout.addWidget(count_lbl)
             item_layout.addStretch()
             self.stats_layout.addWidget(item_widget)
+
+
+class BookStatsPage(StatsPage):
+    def __init__(self, parent=None):
+        super().__init__(model_cls=Book, parent=parent)
+
+
+class MovieStatsPage(StatsPage):
+    def __init__(self, parent=None):
+        super().__init__(model_cls=Movie, parent=parent)

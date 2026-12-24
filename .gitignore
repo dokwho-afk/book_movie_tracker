@@ -1,24 +1,9 @@
-# Python
 __pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-
-# PyInstaller
+*.pyc
 build/
 dist/
-*.spec.bak
-
-# Временные файлы
+covers/
+movie_covers/
+books.json
+movies.json
 *.tmp
-*.log
-
-# IDE
-.idea/
-.vscode/
-*.code-workspace
-
-# ОС
-Thumbs.db
-.DS_Store

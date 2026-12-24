@@ -1,4 +1,4 @@
-# 📚🎬 Book & Movie Tracker
+# 📚🎬 book_movie_tracker
 
 Десктопное приложение для учёта личной книжной библиотеки и коллекции фильмов на PySide6 (Qt).
 
@@ -21,10 +21,4 @@
 
 ## 🚀 Установка
 
-### Из исходников
-
-```bash
-git clone https://github.com/dokwho-afk/BookAndMovieTracker.git
-cd BookAndMovieTracker
-pip install -r requirements.txt
-python main.py
+Десктопное приложение ищите в Releases

@@ -1,5 +1,7 @@
 import re
 
+from i18n import tr
+
 VALID_BOOK_STATUSES = ("Прочитано", "Читаю", "Хочу")
 VALID_MOVIE_STATUSES = ("Просмотрено", "Смотрю", "Хочу")
 DEFAULT_BOOK_STATUS = "Хочу"
@@ -155,9 +157,11 @@ class Book(MediaItem):
             order = int(data.get("order", fallback_order))
         except (TypeError, ValueError):
             order = fallback_order
+        title = str(data.get("title", "")).strip() or tr("untitled")
+        author = str(data.get("author", "")).strip() or tr("unknown_person")
         return cls(
-            title=str(data.get("title", "Без названия")).strip() or "Без названия",
-            author=str(data.get("author", "Неизвестен")).strip() or "Неизвестен",
+            title=title,
+            author=author,
             year=cls._parse_year(data.get("year", 0)),
             genre=cls._parse_genre(data.get("genre", [])),
             rating=cls._parse_rating(data.get("rating", None)),
@@ -205,9 +209,11 @@ class Movie(MediaItem):
                 duration = 0
         except (TypeError, ValueError):
             duration = 0
+        title = str(data.get("title", "")).strip() or tr("untitled")
+        director = str(data.get("director", "")).strip() or tr("unknown_person")
         return cls(
-            title=str(data.get("title", "Без названия")).strip() or "Без названия",
-            director=str(data.get("director", "Неизвестен")).strip() or "Неизвестен",
+            title=title,
+            director=director,
             year=cls._parse_year(data.get("year", 0)),
             genre=cls._parse_genre(data.get("genre", [])),
             rating=cls._parse_rating(data.get("rating", None)),

@@ -12,7 +12,7 @@ from tracker import (
 )
 from widgets import (
     BookCard, MovieCard, show_item_details_dialog, RuTextEdit,
-    COVER_W, CARD_MIN_WIDTH
+    COVER_W, CARD_MIN_WIDTH, install_context_menu
 )
 from stats import BookStatsPage, MovieStatsPage
 from i18n import tr, set_lang, get_lang
@@ -31,6 +31,7 @@ BASE_DIR = get_base_dir()
 SUPPORTED_EXTS = SUPPORTED_COVER_EXTS
 COLUMNS = 4
 PAGE_SIZE = COLUMNS * 6
+MAX_DURATION = 10000
 
 
 def _resolve_cover_path(cover_path, covers_subdir="covers"):
@@ -88,6 +89,7 @@ class _MediaPage(QWidget):
         )
         self.search_input.setFixedWidth(170)
         self.search_input.setClearButtonEnabled(True)
+        install_context_menu(self.search_input)
         self.search_input.textChanged.connect(self._on_search_changed)
         bar.addWidget(self.search_input)
 
@@ -573,6 +575,11 @@ class BookTrackerApp(QMainWindow):
         self._retranslate_book_form()
         self._retranslate_movie_form()
 
+        self.stats_books_page.retranslate()
+        self.stats_movies_page.retranslate()
+        self._refresh_stats_books()
+        self._refresh_stats_movies()
+
         if self.tabs.currentWidget() is self.stats_books_page:
             self._refresh_stats_books()
         elif self.tabs.currentWidget() is self.stats_movies_page:
@@ -611,6 +618,7 @@ class BookTrackerApp(QMainWindow):
                 inp.setFixedHeight(100)
             else:
                 inp = QLineEdit()
+                install_context_menu(inp)
                 if key == "genre":
                     completer = QCompleter(
                         self._all_genres(self.book_tracker)
@@ -624,6 +632,7 @@ class BookTrackerApp(QMainWindow):
         cover_layout = QHBoxLayout()
         self.book_cover_input = QLineEdit()
         self.book_cover_input.setReadOnly(True)
+        install_context_menu(self.book_cover_input)
         self.book_cover_btn = QPushButton(tr("choose_file"))
         self.book_cover_btn.clicked.connect(
             lambda: self._select_cover(
@@ -717,6 +726,7 @@ class BookTrackerApp(QMainWindow):
                 inp.setFixedHeight(100)
             else:
                 inp = QLineEdit()
+                install_context_menu(inp)
                 if key == "genre":
                     completer = QCompleter(
                         self._all_genres(self.movie_tracker)
@@ -730,6 +740,7 @@ class BookTrackerApp(QMainWindow):
         cover_layout = QHBoxLayout()
         self.movie_cover_input = QLineEdit()
         self.movie_cover_input.setReadOnly(True)
+        install_context_menu(self.movie_cover_input)
         self.movie_cover_btn = QPushButton(tr("choose_file"))
         self.movie_cover_btn.clicked.connect(
             lambda: self._select_cover(
@@ -798,8 +809,9 @@ class BookTrackerApp(QMainWindow):
         return sorted(genres)
 
     def _select_cover(self, line_edit, button, kind):
+        exts = " ".join(f"*{e}" for e in SUPPORTED_EXTS)
         file_path, _ = QFileDialog.getOpenFileName(
-            self, tr("choose_file"), "", "Images (*.jpg *.jpeg *.png)"
+            self, tr("choose_file"), "", f"Images ({exts})"
         )
         if not file_path:
             return
@@ -889,10 +901,13 @@ class BookTrackerApp(QMainWindow):
             if dur_str:
                 try:
                     duration = int(dur_str)
-                    if not (0 <= duration <= 1000):
+                    if not (0 <= duration <= MAX_DURATION):
                         raise ValueError
                 except ValueError:
-                    critical_ok(self, tr("error"), tr("duration_invalid"))
+                    critical_ok(
+                        self, tr("error"),
+                        tr("duration_invalid", MAX_DURATION)
+                    )
                     return None
             else:
                 duration = 0

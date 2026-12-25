@@ -125,12 +125,12 @@ class StatsPage(QWidget):
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
 
-        genres_title = QLabel(tr("all_genres"))
-        genres_title.setStyleSheet(
+        self.genres_title = QLabel(tr("all_genres"))
+        self.genres_title.setStyleSheet(
             "font-size: 18px; font-weight: bold; margin-bottom: 10px; "
             "border: none;"
         )
-        right_layout.addWidget(genres_title)
+        right_layout.addWidget(self.genres_title)
 
         self.stats_scroll = QScrollArea()
         self.stats_scroll.setWidgetResizable(True)
@@ -149,6 +149,19 @@ class StatsPage(QWidget):
         right_layout.addWidget(self.stats_scroll)
 
         layout.addWidget(right_widget)
+
+    def retranslate(self):
+        self.summary_title.setText(tr("summary_title"))
+        self.top_title.setText(tr("top_title"))
+        top_persons_key = (
+            "top_authors_title"
+            if self.model_cls is Book
+            else "top_directors_title"
+        )
+        self.top_persons_title.setText(tr(top_persons_key))
+        self.status_title.setText(tr("status_title"))
+        self.chart_title.setText(tr("chart_title"))
+        self.genres_title.setText(tr("all_genres"))
 
     def _clear(self):
         while self.stats_layout.count():
@@ -257,11 +270,12 @@ class StatsPage(QWidget):
                 if is_book
                 else tr("movie_s_short")
             )
+            icon = "📚" if is_book else "🎬"
             lines = ""
             for key, count in top_persons:
                 name = person_display[key]
                 lines += (
-                    f"📚 <b>{name}</b> — <span style='color:gray;'>"
+                    f"{icon} <b>{name}</b> — <span style='color:gray;'>"
                     f"{count} {suffix}</span><br>"
                 )
             self.top_persons_text.setText(lines)

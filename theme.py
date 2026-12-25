@@ -1,6 +1,8 @@
 from PySide6.QtGui import QPalette, QColor
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from i18n import tr
+
 LIGHT_QSS = """
 * {
     color: #222;
@@ -155,8 +157,8 @@ def question_yes_no(parent, title, text, default_yes=False):
     box.setIcon(QMessageBox.Question)
     box.setWindowTitle(title)
     box.setText(text)
-    yes_btn = box.addButton("Да", QMessageBox.YesRole)
-    no_btn = box.addButton("Нет", QMessageBox.NoRole)
+    yes_btn = box.addButton(tr("btn_yes"), QMessageBox.YesRole)
+    no_btn = box.addButton(tr("btn_no"), QMessageBox.NoRole)
     box.setDefaultButton(yes_btn if default_yes else no_btn)
     box.setEscapeButton(no_btn)
     box.exec()
@@ -168,7 +170,7 @@ def informational_ok(parent, title, text):
     box.setIcon(QMessageBox.Information)
     box.setWindowTitle(title)
     box.setText(text)
-    ok_btn = box.addButton("ОК", QMessageBox.AcceptRole)
+    ok_btn = box.addButton(tr("btn_ok"), QMessageBox.AcceptRole)
     box.setDefaultButton(ok_btn)
     box.setEscapeButton(ok_btn)
     box.exec()
@@ -179,7 +181,7 @@ def critical_ok(parent, title, text):
     box.setIcon(QMessageBox.Critical)
     box.setWindowTitle(title)
     box.setText(text)
-    ok_btn = box.addButton("ОК", QMessageBox.AcceptRole)
+    ok_btn = box.addButton(tr("btn_ok"), QMessageBox.AcceptRole)
     box.setDefaultButton(ok_btn)
     box.setEscapeButton(ok_btn)
     box.exec()
@@ -190,7 +192,7 @@ def warning_ok(parent, title, text):
     box.setIcon(QMessageBox.Warning)
     box.setWindowTitle(title)
     box.setText(text)
-    ok_btn = box.addButton("ОК", QMessageBox.AcceptRole)
+    ok_btn = box.addButton(tr("btn_ok"), QMessageBox.AcceptRole)
     box.setDefaultButton(ok_btn)
     box.setEscapeButton(ok_btn)
     box.exec()
